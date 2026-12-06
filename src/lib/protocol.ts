@@ -17,6 +17,7 @@ import { xchacha20poly1305 } from '@noble/ciphers/chacha.js'
 import { hkdf } from '@noble/hashes/hkdf.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, concatBytes, hexToBytes, randomBytes, utf8ToBytes } from '@noble/hashes/utils.js'
+import { schnorr } from '@noble/curves/secp256k1.js'
 import { finalizeEvent, getPublicKey, verifyEvent, type Event } from 'nostr-tools/pure'
 
 export const VERSION = 1
@@ -57,6 +58,10 @@ export interface Info {
   cancelled?: boolean
   /** Public keys of guests the host removed. */
   blocked: string[]
+  /** The host's lasting identity, if they chose to be recognisable across parties. */
+  hostId?: Linked
+  /** Whether guests are offered a way to invite people they know. */
+  passOn: boolean
   /** Posts the host hid, as "<pubkey>:<d tag>". */
   hiddenPosts: string[]
 }
@@ -72,12 +77,24 @@ export interface Rsvp {
   status: Status
   plus: number
   note?: string
+  /** The guest's lasting identity, if they chose to be recognisable across parties. */
+  id?: Linked
 }
 
 export interface Post {
   name: string
   text: string
   deleted?: boolean
+}
+
+/**
+ * Ties a lasting identity to the throwaway key used at one party. It travels
+ * inside the encrypted payload, so relays never see it; people holding the
+ * invite link do, and can recognise the same person at other parties.
+ */
+export interface Linked {
+  pub: string
+  sig: string
 }
 
 export type Payload =
@@ -207,6 +224,31 @@ export function guestKey(deviceSeed: Uint8Array, invite: Invite): Uint8Array {
   return hkdf(sha256, deviceSeed, hexToBytes(invite.topic), utf8ToBytes(`open-invite/v${VERSION}/guest`), 32)
 }
 
+// ---------- lasting identities ----------
+
+const proofMessage = (purpose: string, parts: string[]) => sha256(utf8ToBytes(`open-invite/v${VERSION}/${purpose}:${parts.join(':')}`))
+
+/** Signs "this identity stands behind <parts>" for one purpose. */
+export function signProof(idKey: Uint8Array, purpose: string, parts: string[]): Linked {
+  return { pub: getPublicKey(idKey), sig: bytesToHex(schnorr.sign(proofMessage(purpose, parts), idKey)) }
+}
+
+export function checkProof(linked: unknown, purpose: string, parts: string[]): Linked | undefined {
+  try {
+    const l = linked as Linked
+    if (!l || typeof l.pub !== 'string' || typeof l.sig !== 'string') return undefined
+    if (!/^[0-9a-f]{64}$/.test(l.pub) || !/^[0-9a-f]{128}$/.test(l.sig)) return undefined
+    return schnorr.verify(hexToBytes(l.sig), proofMessage(purpose, parts), hexToBytes(l.pub)) ? { pub: l.pub, sig: l.sig } : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Proof that identity `idKey` is the person signing with `eventPub` at the party filed under `topic`. */
+export function linkIdentity(idKey: Uint8Array, topic: string, eventPub: string): Linked {
+  return signProof(idKey, 'link', [topic, eventPub])
+}
+
 // ---------- encryption ----------
 
 export function seal(key: Uint8Array, dTag: string, plaintext: string): string {
@@ -266,7 +308,12 @@ const int = (v: unknown, min: number, max: number): number =>
 const WALL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/
 const HEX64 = /^[0-9a-f]{64}$/
 
-function cleanInfo(o: Record<string, unknown>): Info | null {
+interface Ctx {
+  topic: string
+  pubkey: string
+}
+
+function cleanInfo(o: Record<string, unknown>, ctx: Ctx): Info | null {
   const title = str(o.title, 140).trim()
   const start = str(o.start, 16)
   if (!title || !WALL.test(start)) return null
@@ -286,6 +333,8 @@ function cleanInfo(o: Record<string, unknown>): Info | null {
     capacity: capacity || undefined,
     cancelled: o.cancelled === true || undefined,
     blocked: Array.isArray(o.blocked) ? o.blocked.filter((p) => typeof p === 'string' && HEX64.test(p)).slice(0, 500) : [],
+    hostId: checkProof(o.hostId, 'link', [ctx.topic, ctx.pubkey]),
+    passOn: o.passOn !== false,
     hiddenPosts: Array.isArray(o.hiddenPosts)
       ? o.hiddenPosts.filter((p) => typeof p === 'string' && p.length < 100).slice(0, 500)
       : [],
@@ -299,10 +348,16 @@ function cleanCover(o: Record<string, unknown>): Cover | null {
   return { mime, data: o.data }
 }
 
-function cleanRsvp(o: Record<string, unknown>): Rsvp | null {
+function cleanRsvp(o: Record<string, unknown>, ctx: Ctx): Rsvp | null {
   const name = str(o.name, 60).trim()
   if (!name || (o.status !== 'going' && o.status !== 'maybe' && o.status !== 'no')) return null
-  return { name, status: o.status, plus: int(o.plus, 0, 20), note: str(o.note, 280).trim() || undefined }
+  return {
+    name,
+    status: o.status,
+    plus: int(o.plus, 0, 20),
+    note: str(o.note, 280).trim() || undefined,
+    id: checkProof(o.id, 'link', [ctx.topic, ctx.pubkey]),
+  }
 }
 
 function cleanPost(o: Record<string, unknown>): Post | null {
@@ -335,15 +390,16 @@ export function decodeEvent(invite: Invite, ev: Event, checkSig = true): Decoded
     const isHost = ev.pubkey === invite.hostPub
     const obj = JSON.parse(open(invite.key, d, ev.content))
     if (!obj || typeof obj !== 'object' || obj.v !== VERSION) return null
+    const ctx = { topic: invite.topic, pubkey: ev.pubkey }
     let payload: Payload | null = null
     if (d === 'info') {
-      const body = isHost ? cleanInfo(obj) : null
+      const body = isHost ? cleanInfo(obj, ctx) : null
       payload = body && { type: 'info', body }
     } else if (d === 'cover') {
       const body = isHost ? cleanCover(obj) : null
       payload = body && { type: 'cover', body }
     } else if (d === 'rsvp') {
-      const body = cleanRsvp(obj)
+      const body = cleanRsvp(obj, ctx)
       payload = body && { type: 'rsvp', body }
     } else if (/^post:[0-9a-f]{16}$/.test(d)) {
       const body = cleanPost(obj)
@@ -356,5 +412,5 @@ export function decodeEvent(invite: Invite, ev: Event, checkSig = true): Decoded
   }
 }
 
-export { bytesToHex, hexToBytes, randomBytes, getPublicKey }
+export { bytesToHex, hexToBytes, randomBytes, getPublicKey, utf8ToBytes, concatBytes, toUrl as b64urlEncode, fromUrl as b64urlDecode }
 export type { Event }

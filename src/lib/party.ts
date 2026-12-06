@@ -2,12 +2,15 @@
 import { decodeEvent, type Cover, type Decoded, type Event, type Info, type Invite, type Post, type Rsvp } from './protocol'
 
 export interface GuestView extends Rsvp {
+  /** Lasting identity, when the guest chose to be recognisable. */
+  person?: string
   pubkey: string
   at: number
   isHost: boolean
 }
 
 export interface PostView extends Post {
+  person?: string
   key: string
   d: string
   pubkey: string
@@ -17,6 +20,7 @@ export interface PostView extends Post {
 
 export interface PartyView {
   info?: Info
+  hostPerson?: string
   infoAt: number
   cover?: Cover
   guests: GuestView[]
@@ -74,13 +78,18 @@ export class Party {
     for (const { decoded: e } of this.latest.values()) {
       if (blocked.has(e.pubkey)) continue
       if (e.payload.type === 'rsvp') {
-        guests.push({ ...e.payload.body, pubkey: e.pubkey, at: e.at, isHost: e.isHost })
+        guests.push({ ...e.payload.body, person: e.payload.body.id?.pub, pubkey: e.pubkey, at: e.at, isHost: e.isHost })
       } else if (e.payload.type === 'post') {
         const key = `${e.pubkey}:${e.d}`
         if (e.payload.body.deleted || hidden.has(key)) continue
         posts.push({ ...e.payload.body, key, d: e.d, pubkey: e.pubkey, at: e.at, isHost: e.isHost })
       }
     }
+    // A post carries no identity of its own: it borrows the one its author answered with.
+    const personOf = new Map<string, string>()
+    if (info?.hostId) personOf.set(host, info.hostId.pub)
+    for (const g of guests) if (g.person) personOf.set(g.pubkey, g.person)
+    for (const p of posts) p.person = personOf.get(p.pubkey)
     const maxPlus = info?.maxPlus ?? 0
     for (const g of guests) g.plus = Math.min(g.plus, maxPlus)
     guests.sort((a, b) => a.at - b.at || a.pubkey.localeCompare(b.pubkey))
@@ -91,6 +100,6 @@ export class Party {
       counts[g.status]++
       if (g.status === 'going') counts.heads += 1 + g.plus
     }
-    return { info, infoAt: infoEntry?.at ?? 0, cover, guests, posts, counts }
+    return { info, hostPerson: info?.hostId?.pub, infoAt: infoEntry?.at ?? 0, cover, guests, posts, counts }
   }
 }

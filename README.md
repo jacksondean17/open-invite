@@ -2,7 +2,7 @@
 
 Party invites with no accounts, no app and no company in the middle. Make an event page, send one link, collect RSVPs.
 
-**Try it: https://jacksondean17.github.io/open-invite/**
+**Try it: https://jacksondean.space/open-invite/**
 
 Open Invite is a decentralized, open source take on apps like Partiful. The whole thing is one static HTML file. There is no backend, no database and no sign-up. Event data is encrypted in the browser and stored on public [Nostr](https://github.com/nostr-protocol/nips) relays, which anyone can run and which are interchangeable.
 
