@@ -1,0 +1,30 @@
+{
+  "name": "open-invite",
+  "version": "0.1.0",
+  "description": "Party invites with no accounts, no app and no company in the middle.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc",
+    "test:live": "vitest run --config vitest.live.config.ts"
+  },
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@noble/ciphers": "^2.4.0",
+    "@noble/hashes": "^2.5.0",
+    "nostr-tools": "^2.26.1",
+    "preact": "^11.3.0",
+    "qrcode-generator": "^2.0.4"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  },
+  "private": true
+}
