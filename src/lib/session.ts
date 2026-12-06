@@ -7,6 +7,7 @@ import {
   dTagFor,
   getPublicKey,
   guestKey,
+  linkIdentity,
   newPostId,
   type Cover,
   type Event,
@@ -15,7 +16,8 @@ import {
   type Payload,
   type Rsvp,
 } from './protocol'
-import { cacheEvents, cachedEvents, deviceSeed, remember } from './store'
+import { identityKey } from './identity'
+import { cacheEvents, cachedEvents, deviceSeed, linkedPref, recordParty, remember } from './store'
 import { wallToInstant } from './time'
 
 export type SyncState = 'loading' | 'live' | 'offline'
@@ -24,6 +26,9 @@ export class Session {
   readonly party: Party
   readonly isHost: boolean
   readonly me: string
+  /** The viewer's lasting identity, the same at every party. */
+  readonly idKey: Uint8Array
+  readonly person: string
   sync: SyncState = 'loading'
   private signer: Uint8Array
   private sub?: Watch
@@ -38,6 +43,8 @@ export class Session {
     this.isHost = !!hostKey
     this.signer = hostKey ?? guestKey(deviceSeed(), invite)
     this.me = getPublicKey(this.signer)
+    this.idKey = identityKey(deviceSeed())
+    this.person = getPublicKey(this.idKey)
     this.party = new Party(invite)
     for (const ev of cachedEvents(invite.topic)) this.party.add(ev)
   }
@@ -103,6 +110,15 @@ export class Session {
         status: mine?.status,
       })
     }
+    // "Partied with" means you were both part of it: hosting, going or maybe.
+    const imIn = this.isHost || (mine && mine.status !== 'no')
+    const present = new Map<string, string>()
+    if (imIn && v.info) {
+      if (v.hostPerson) present.set(v.hostPerson, v.info.hostName)
+      for (const g of v.guests) if (g.person && g.status !== 'no') present.set(g.person, g.name)
+      present.delete(this.person)
+    }
+    recordParty(this.invite.topic, [...present].map(([pub, name]) => ({ pub, name })))
   }
 
   /** Re-sends this viewer's own events to any relay that seems to have lost them. */
@@ -139,7 +155,9 @@ export class Session {
 
   saveInfo(info: Info): Promise<PublishResult> {
     this.requireHost()
-    return this.send({ type: 'info', body: info }, undefined, info)
+    const hostId = linkedPref() ? linkIdentity(this.idKey, this.invite.topic, this.me) : undefined
+    const body = { ...info, hostId }
+    return this.send({ type: 'info', body }, undefined, body)
   }
 
   /** Pass null to take the cover image down. */
@@ -148,8 +166,10 @@ export class Session {
     return this.send({ type: 'cover', body: cover ?? { mime: 'image/webp', data: '' } })
   }
 
-  rsvp(rsvp: Rsvp): Promise<PublishResult> {
-    return this.send({ type: 'rsvp', body: rsvp })
+  /** `recognisable` attaches the viewer's lasting identity, so friends can spot them at other parties. */
+  rsvp(rsvp: Rsvp, recognisable: boolean): Promise<PublishResult> {
+    const id = recognisable ? linkIdentity(this.idKey, this.invite.topic, this.me) : undefined
+    return this.send({ type: 'rsvp', body: { ...rsvp, id } })
   }
 
   post(name: string, text: string): Promise<PublishResult> {

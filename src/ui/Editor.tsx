@@ -21,6 +21,7 @@ export function Editor(props: { session?: Session; info?: Info; cover?: Cover })
   const [place, setPlace] = useState(old?.location ?? '')
   const [description, setDescription] = useState(old?.description ?? '')
   const [maxPlus, setMaxPlus] = useState(old?.maxPlus ?? 1)
+  const [passOn, setPassOn] = useState(old?.passOn ?? true)
   const [capacity, setCapacity] = useState(old?.capacity ? String(old.capacity) : '')
   const [cover, setCover] = useState<Cover | undefined>(props.cover)
   const [coverChanged, setCoverChanged] = useState(false)
@@ -63,6 +64,7 @@ export function Editor(props: { session?: Session; info?: Info; cover?: Cover })
       maxPlus,
       capacity: cap > 0 ? cap : undefined,
       cancelled: old?.cancelled,
+      passOn,
       blocked: old?.blocked ?? [],
       hiddenPosts: old?.hiddenPosts ?? [],
     }
@@ -233,6 +235,13 @@ export function Editor(props: { session?: Session; info?: Info; cover?: Cover })
             <input type="number" min="1" inputMode="numeric" value={capacity} onInput={(e) => setCapacity(e.currentTarget.value)} placeholder="No limit" />
           </label>
         </div>
+        <label class="check">
+          <input type="checkbox" checked={passOn} onChange={(e) => setPassOn(e.currentTarget.checked)} />
+          <span>
+            Guests can invite people they know
+            <small>Adds an "invite friends" button for guests. Anyone with the link can share it either way.</small>
+          </span>
+        </label>
       </div>
 
       {!editing && (

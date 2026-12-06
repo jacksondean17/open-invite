@@ -1,5 +1,6 @@
 /** Talking to relays. Any relay will do; the app treats them as interchangeable dumb storage. */
 import { SimplePool } from 'nostr-tools/pool'
+import type { Filter } from 'nostr-tools/filter'
 import { KIND, type Event, type Invite } from './protocol'
 
 const pool = new SimplePool({ enableReconnect: true, enablePing: true })
@@ -84,4 +85,14 @@ export function connectedCount(relays: string[]): number {
   let n = 0
   for (const [url, up] of status) if (up && relays.some((r) => norm(r) === norm(url))) n++
   return n
+}
+
+/** Asks the relays once and returns whatever they hold. */
+export function query(relays: string[], filter: Filter): Promise<Event[]> {
+  return pool.querySync(relays, filter, { maxWait: 5000 })
+}
+
+/** Keeps a filter open on the relays until closed. */
+export function follow(relays: string[], filter: Filter, onEvent: (e: Event) => void): Watch {
+  return pool.subscribeMany(relays, filter, { onevent: onEvent })
 }

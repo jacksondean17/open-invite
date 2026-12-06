@@ -1,7 +1,9 @@
 import { render } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
+import { parseIdentityHash } from './lib/identity'
+import { identityChanged, startBackup } from './lib/social'
 import { bytesToHex, inviteHash, parseHash } from './lib/protocol'
-import { remember } from './lib/store'
+import { remember, setSeed } from './lib/store'
 import './styles.css'
 import { Editor } from './ui/Editor'
 import { Home } from './ui/Home'
@@ -22,11 +24,46 @@ function useHash(): string {
   return hash
 }
 
+/** Shown when someone opens their personal link on a new device. */
+function AdoptIdentity(props: { seed: Uint8Array }) {
+  const [busy, setBusy] = useState(false)
+  useEffect(() => applyTheme(APP_THEME), [])
+  async function accept() {
+    setBusy(true)
+    setSeed(props.seed)
+    const found = await identityChanged()
+    // Replace, so the secret doesn't sit in this tab's history.
+    location.replace('#/')
+    setTimeout(() => toast(found ? 'Welcome back. Your events and people are here.' : 'This device is now you.'), 300)
+  }
+  return (
+    <div class="page center">
+      <h1 class="title">Bring yourself to this device?</h1>
+      <p>
+        This is a personal link. Using it makes this browser you: your events, the people you've partied with and your invites will show
+        up here. Only continue if the link is your own.
+      </p>
+      <div class="row">
+        <button class="btn primary" disabled={busy} onClick={accept}>
+          {busy ? 'Restoring…' : "Yes, it's mine"}
+        </button>
+        <button class="btn ghost" onClick={() => location.replace('#/')}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function Screen() {
   const hash = useHash()
   const path = hash.replace(/^#/, '')
+  const [version, setVersion] = useState(0)
+  useEffect(() => startBackup(() => setVersion((v) => v + 1)), [])
 
-  if (path === '' || path === '/') return <Home />
+  if (path === '' || path === '/') return <Home version={version} />
+  const seed = parseIdentityHash(hash)
+  if (seed) return <AdoptIdentity seed={seed} />
   if (path === '/new') return <Editor key="new" />
 
   const parsed = parseHash(hash)

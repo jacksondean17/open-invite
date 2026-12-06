@@ -26,6 +26,7 @@ const info: Info = {
   theme: 'disco',
   emoji: '🏡',
   maxPlus: 2,
+  passOn: true,
   blocked: [],
   hiddenPosts: [],
 }

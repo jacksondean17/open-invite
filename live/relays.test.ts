@@ -16,6 +16,7 @@ const info: Info = {
   theme: 'disco',
   emoji: '🧪',
   maxPlus: 1,
+  passOn: true,
   blocked: [],
   hiddenPosts: [],
 }
@@ -56,4 +57,26 @@ it('stores and serves a whole party on the default relays', async () => {
   expect(v.guests.map((g) => [g.name, g.status, g.plus])).toEqual([['Test guest', 'going', 1]])
   expect(v.posts.map((p) => p.text)).toEqual(['hello'])
   expect(Object.values(accepted).filter((n) => n === 4).length, 'most relays should take everything').toBeGreaterThanOrEqual(3)
+})
+
+it('delivers an inbox invite and stores a personal backup', async () => {
+  const { identityKey, sealInvite, openInvite, inboxTopic, buildBackup, openBackup, backupAuthor } = await import('../src/lib/identity')
+  const { query } = await import('../src/lib/net')
+  const { KIND, getPublicKey } = await import('../src/lib/protocol')
+  const { invite } = createEvent()
+  const sam = identityKey(randomBytes(32))
+  const annSeed = randomBytes(32)
+  const ann = identityKey(annSeed)
+  const expiresAt = Math.floor(Date.now() / 1000) + 3600
+  const card = { hash: inviteHash(invite), title: 'Relay check', emoji: '🧪', start: '2030-01-01T19:00', tz: 'UTC', hostName: 'Test host' }
+  const sent = await publish(DEFAULT_RELAYS, sealInvite(sam, 'Test host', getPublicKey(ann), card, expiresAt))
+  expect(sent.ok.length).toBeGreaterThan(0)
+  const got = await query(DEFAULT_RELAYS, { kinds: [KIND], '#t': [inboxTopic(getPublicKey(ann))] })
+  expect(got.map((ev) => openInvite(ann, ev)?.title)).toEqual(['Relay check'])
+
+  const backup = { name: 'Test', events: [{ hash: inviteHash(invite), title: 'Relay check' }], removed: [], people: {} }
+  const saved = await publish(DEFAULT_RELAYS, buildBackup(annSeed, backup))
+  expect(saved.ok.length).toBeGreaterThan(0)
+  const found = await query(DEFAULT_RELAYS, { kinds: [KIND], authors: [backupAuthor(annSeed)], '#d': ['book'] })
+  expect(openBackup(annSeed, found[0])?.events[0].title).toBe('Relay check')
 })
